@@ -3,7 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Assistants</title>
+<title>Nexus</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#04080f">
 <style>
 :root{--c:#4fd8ff}
 body{margin:0;background:#04080f;color:#eaf6ff;font-family:sans-serif;display:flex;flex-direction:column;height:100dvh}
@@ -20,9 +23,23 @@ nav button{flex:1;font-size:12px}
 input{flex:1;min-width:0;padding:12px;border-radius:10px;border:1px solid var(--c);background:#0c1826;color:#fff}
 iframe{width:100%;height:70vh;border:1px solid var(--c);background:#fff}
 a{color:var(--c)}
+body{background:radial-gradient(circle at 50% 18%,color-mix(in srgb,var(--c) 22%,#04080f),#04080f 60%)}
+button{border-color:color-mix(in srgb,var(--c) 45%,transparent);border-radius:999px;background:#ffffff0d;transition:.3s}
+.m{background:#ffffff0f;border-radius:18px;line-height:1.7;animation:in .3s}
+.u{background:color-mix(in srgb,var(--c) 18%,transparent);border:0}
+input{border-radius:999px;border-color:color-mix(in srgb,var(--c) 45%,transparent);background:#ffffff0d;outline:0}
+#core{border-radius:50%;background:radial-gradient(circle,#fff,var(--c) 40%,transparent 72%);outline:2px dashed var(--c);outline-offset:8px;animation:turn 9s linear infinite;margin:14px auto}
+#core.busy{animation:turn 1s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+#splash{position:fixed;inset:0;z-index:9;background:#04080f;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;animation:bye .5s 2.2s forwards}
+#splash i{width:110px;height:110px;border-radius:50%;border:3px solid #ffffff14;border-top-color:#4fd8ff;border-bottom-color:#b56bff;animation:turn 1s linear infinite;box-shadow:0 0 40px #4fd8ff55}
+#splash b{letter-spacing:12px;font-size:28px;color:#fff;text-shadow:0 0 18px #4fd8ff}
+@keyframes bye{to{opacity:0;visibility:hidden}}
 </style>
 </head>
 <body>
+<div id="splash"><i></i><b dir="ltr">NEXUS</b></div>
 <nav id="tabs"></nav>
 <div id="core"></div>
 <nav><button id="key">کلیل</button><button id="deep">⚡ خێرا</button></nav>
