@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ckb" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Assistants</title>
+<style>
+:root{--c:#4fd8ff}
+body{margin:0;background:#04080f;color:#eaf6ff;font-family:sans-serif;display:flex;flex-direction:column;height:100dvh}
+nav,footer{display:flex;gap:6px;padding:8px}
+button{padding:10px;border:1px solid var(--c);border-radius:10px;background:#0c1826;color:var(--c)}
+button.on{background:var(--c);color:#000}
+nav button{flex:1;font-size:12px}
+#core{margin:6px auto;width:70px;height:70px;border-radius:22px;background:var(--c);box-shadow:0 0 30px var(--c);transform:rotate(45deg)}
+#core.busy{animation:p .6s infinite alternate}
+@keyframes p{to{scale:.6;opacity:.5}}
+#log{flex:1;overflow:auto;padding:10px}
+.m{padding:10px;border-radius:12px;margin:6px 0;white-space:pre-wrap;background:#0c1826}
+.u{border:1px solid var(--c)}
+input{flex:1;min-width:0;padding:12px;border-radius:10px;border:1px solid var(--c);background:#0c1826;color:#fff}
+iframe{width:100%;height:70vh;border:1px solid var(--c);background:#fff}
+a{color:var(--c)}
+</style>
+</head>
+<body>
+<nav id="tabs"></nav>
+<div id="core"></div>
+<nav><button id="key">کلیل</button><button id="deep">⚡ خێرا</button></nav>
+<div id="log"></div>
+<footer><input id="q" placeholder="بنووسە..."><button id="send">ناردن</button></footer>
+<script>
+const P = {
+  JARVIS: ["#4fd8ff", 0.8, "a calm, polite butler-like assistant, great at planning and coding"],
+  FRIDAY: ["#ff9d3b", 1.3, "a cheerful, friendly assistant, great at study help and ideas"],
+  EDITH: ["#5dffa0", 1.1, "a precise analyst, great at facts, step-by-step reasoning and online safety"],
+  ULTRON: ["#ff4f5e", 0.3, "a dry, sarcastic but harmless and helpful critic, great at finding flaws in ideas and code"]
+};
+const $ = id => document.getElementById(id);
+const chats = {};
+let who = "JARVIS", deep = false, busy = false, key = "";
+try { key = localStorage.getItem("gk") || ""; } catch (e) {}
+for (const n in P) {
+  const b = document.createElement("button");
+  b.textContent = n;
+  b.onclick = () => pick(n);
+  $("tabs").append(b);
+  chats[n] = {history: [], box: document.createElement("div")};
+}
+function pick(n) {
+  if (busy) return;
+  who = n;
+  document.documentElement.style.setProperty("--c", P[n][0]);
+  [...$("tabs").children].forEach(b => b.className = b.textContent === n ? "on" : "");
+  $("log").replaceChildren(chats[n].box);
+}
+function setKey() {
+  key = (prompt("کلیلی Gemini پەیست بکە:") || key).trim();
+  try { localStorage.setItem("gk", key); } catch (e) {}
+}
+function add(text, cls) {
+  const d = document.createElement("div");
+  d.className = "m " + (cls || "");
+  d.dir = "auto";
+  d.textContent = text;
+  chats[who].box.append(d);
+  d.scrollIntoView();
+  return d;
+}
+function speak(t) {
+  if (!window.speechSynthesis || /[\u0600-\u06FF]/.test(t)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(t.slice(0, 300));
+  u.pitch = P[who][1];
+  speechSynthesis.speak(u);
+}
+async function send() {
+  const text = $("q").value.trim();
+  if (!text || busy) return;
+  if (!key) setKey();
+  if (!key) return;
+  $("q").value = "";
+  add(text, "u");
+  const out = add("...");
+  const chat = chats[who], msg = {role: "user", parts: [{text}]};
+  busy = true;
+  $("core").className = "busy";
+  let reply = "";
+  try {
+    const model = deep ? "gemini-3.8-flash" : "gemini-3.5-flash-lite";
+    const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":streamGenerateContent?alt=sse", {
+      method: "POST",
+      signal: AbortSignal.timeout(180000),
+      headers: {"Content-Type": "application/json", "x-goog-api-key": key},
+      body: JSON.stringify({
+        system_instruction: {parts: [{text: "You are " + who + ", " + P[who][2] + ". Be accurate and brief, and say when unsure. Reply in the user's language (Kurdish Sorani if they write it). If asked for a website or game, give one sentence, then one complete mobile-friendly HTML file with touch controls in a ```html block."}]},
+        contents: chat.history.slice(-10).concat(msg)
+      })
+    });
+    if (!r.ok) throw new Error((await r.json()).error.message);
+    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = "";
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buf += value;
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const l of lines) {
+        if (!l.startsWith("data:")) continue;
+        const parts = JSON.parse(l.slice(5)).candidates?.[0]?.content?.parts || [];
+        reply += parts.map(p => p.text || "").join("");
+        out.textContent = reply.split("```html")[0] || "...";
+      }
+    }
+    if (!reply) throw new Error("No answer");
+    chat.history.push(msg, {role: "model", parts: [{text: reply}]});
+    const site = reply.match(/```html\s*([\s\S]*?)```/);
+    if (site) {
+      const f = document.createElement("iframe");
+      f.sandbox = "allow-scripts";
+      f.srcdoc = site[1];
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([site[1]], {type: "text/html"}));
+      a.download = "my-site.html";
+      a.textContent = "⬇️ دابەزاندن";
+      chat.box.append(f, a);
+    }
+    speak(reply.split("```")[0]);
+  } catch (e) {
+    out.textContent = "هەڵە: " + e.message;
+  }
+  busy = false;
+  $("core").className = "";
+}
+$("send").onclick = send;
+$("key").onclick = setKey;
+$("deep").onclick = () => { deep = !deep; $("deep").textContent = deep ? "🧠 زیرەک" : "⚡ خێرا"; };
+$("q").onkeydown = e => { if (e.key === "Enter") send(); };
+pick("JARVIS");
+</script>
+</body>
+</html>
