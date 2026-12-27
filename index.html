@@ -36,6 +36,11 @@ input{border-radius:999px;border-color:color-mix(in srgb,var(--c) 45%,transparen
 #splash i{width:110px;height:110px;border-radius:50%;border:3px solid #ffffff14;border-top-color:#4fd8ff;border-bottom-color:#b56bff;animation:turn 1s linear infinite;box-shadow:0 0 40px #4fd8ff55}
 #splash b{letter-spacing:12px;font-size:28px;color:#fff;text-shadow:0 0 18px #4fd8ff}
 @keyframes bye{to{opacity:0;visibility:hidden}}
+#core,#core.busy{width:170px;height:170px;flex:none;margin:12px auto;border-radius:50%;outline:0;background:radial-gradient(circle,#fff 0 6%,var(--c) 16%,transparent 30%),repeating-conic-gradient(var(--c) 0 4deg,transparent 4deg 12deg);-webkit-mask:radial-gradient(circle,#000 0 30%,transparent 31% 36%,#000 37% 40%,transparent 41% 46%,#000 47% 62%,transparent 63% 66%,#000 67%);box-shadow:none}
+#core.busy{animation:turn 1.2s linear infinite}
+#log:has(.m) ~ footer{}
+pre{direction:ltr;text-align:left;overflow:auto;background:#000;padding:10px;border-radius:12px;font-size:12px}
+img.out{max-width:100%;border-radius:12px}
 </style>
 </head>
 <body>
@@ -43,6 +48,10 @@ input{border-radius:999px;border-color:color-mix(in srgb,var(--c) 45%,transparen
 <nav id="tabs"></nav>
 <div id="core"></div>
 <nav><button id="key">کلیل</button><button id="deep">⚡ خێرا</button></nav>
+<nav><button id="code">💻 کۆد</button><button id="att">📎 وێنە/کلیپ</button><button id="fx">🎨 ئیدیت</button></nav>
+<nav><button id="more">✨ زیاتر</button><button id="web">🌐 گەڕان</button></nav>
+<div id="menu" hidden style="display:none;grid-template-columns:1fr 1fr;gap:6px;padding:8px"></div>
+<input type="file" id="file" accept="image/*,video/*" hidden>
 <div id="log"></div>
 <footer><input id="q" placeholder="بنووسە..."><button id="send">ناردن</button></footer>
 <script>
@@ -56,6 +65,10 @@ const $ = id => document.getElementById(id);
 const chats = {};
 let who = "JARVIS", deep = false, busy = false, key = "";
 try { key = localStorage.getItem("gk") || ""; } catch (e) {}
+const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } };
+const put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { alert("بۆشایی پاشەکەوت پڕە"); } };
+const mine = get("persona", null);
+if (mine) P[mine.name] = ["#c58bff", 1, mine.about];
 for (const n in P) {
   const b = document.createElement("button");
   b.textContent = n;
@@ -92,25 +105,36 @@ function speak(t) {
 }
 async function send() {
   const text = $("q").value.trim();
-  if (!text || busy) return;
+  const file = $("file").files[0];
+  if ((!text && !file) || busy) return;
+  if (!navigator.onLine) return offline(text);
   if (!key) setKey();
   if (!key) return;
   $("q").value = "";
-  add(text, "u");
+  if (file && file.size > 14e6) { add("فایلەکە گەورەیە، لە 14MB کەمتر بێت."); return; }
+  add((file ? "📎 " + file.name + "\n" : "") + text, "u");
   const out = add("...");
-  const chat = chats[who], msg = {role: "user", parts: [{text}]};
+  const chat = chats[who], msg = {role: "user", parts: [{text: text || "Describe this."}]};
+  if (file) {
+    const data = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1]); r.readAsDataURL(file); });
+    chat.history.forEach(m => m.parts = m.parts.filter(p => !p.inline_data));
+    msg.parts.push({inline_data: {mime_type: file.type, data}});
+    $("file").value = ""; $("att").className = "";
+  }
   busy = true;
   $("core").className = "busy";
   let reply = "";
+  const links = new Map();
   try {
-    const model = deep ? "gemini-3.8-flash" : "gemini-3.5-flash-lite";
+    const model = deep || coding ? "gemini-3.8-flash" : "gemini-3.5-flash-lite";
     const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":streamGenerateContent?alt=sse", {
       method: "POST",
       signal: AbortSignal.timeout(180000),
       headers: {"Content-Type": "application/json", "x-goog-api-key": key},
       body: JSON.stringify({
-        system_instruction: {parts: [{text: "You are " + who + ", " + P[who][2] + ". Be accurate and brief, and say when unsure. Reply in the user's language (Kurdish Sorani if they write it). If asked for a website or game, give one sentence, then one complete mobile-friendly HTML file with touch controls in a ```html block."}]},
-        contents: chat.history.slice(-10).concat(msg)
+        system_instruction: {parts: [{text: (coding ? "Act as an expert programmer: give complete working code in fenced blocks and test it mentally. " : "") + "You are " + who + ", " + P[who][2] + ". Be accurate and brief, and say when unsure. Reply in the user's language (Kurdish Sorani if they write it). If asked for a website or game, give one sentence, then one complete mobile-friendly HTML file with touch controls in a ```html block."}]},
+        contents: chat.history.slice(-10).concat(msg),
+        tools: web ? [{google_search: {}}] : undefined
       })
     });
     if (!r.ok) throw new Error((await r.json()).error.message);
@@ -126,11 +150,17 @@ async function send() {
         if (!l.startsWith("data:")) continue;
         const parts = JSON.parse(l.slice(5)).candidates?.[0]?.content?.parts || [];
         reply += parts.map(p => p.text || "").join("");
+        for (const g of JSON.parse(l.slice(5)).candidates?.[0]?.groundingMetadata?.groundingChunks || []) if (g.web) links.set(g.web.uri, g.web.title);
         out.textContent = reply.split("```html")[0] || "...";
       }
     }
     if (!reply) throw new Error("No answer");
     chat.history.push(msg, {role: "model", parts: [{text: reply}]});
+    const saved = get("chats", {});
+    saved[who] = (saved[who] || []).concat({role: "user", parts: [{text: msg.parts[0].text}]}, {role: "model", parts: [{text: reply}]}).slice(-20);
+    put("chats", saved);
+    for (const [uri, title] of links) { const a = document.createElement("a"); a.href = uri; a.target = "_blank"; a.textContent = "🔗 " + title; a.style.display = "block"; chat.box.append(a); }
+    if (navigator.vibrate) navigator.vibrate(80);
     const site = reply.match(/```html\s*([\s\S]*?)```/);
     if (site) {
       const f = document.createElement("iframe");
@@ -141,6 +171,15 @@ async function send() {
       a.download = "my-site.html";
       a.textContent = "⬇️ دابەزاندن";
       chat.box.append(f, a);
+      put("games", get("games", []).concat({name: (text || "game").slice(0, 30), html: site[1]}).slice(-12));
+    }
+    for (const m of reply.matchAll(/```(\w*)\n([\s\S]*?)```/g)) {
+      if (m[1] === "html") continue;
+      const pre = document.createElement("pre"), b = document.createElement("button");
+      pre.textContent = m[2];
+      b.textContent = "کۆپی کۆد";
+      b.onclick = () => navigator.clipboard.writeText(m[2]);
+      chat.box.append(pre, b);
     }
     speak(reply.split("```")[0]);
   } catch (e) {
@@ -153,6 +192,93 @@ $("send").onclick = send;
 $("key").onclick = setKey;
 $("deep").onclick = () => { deep = !deep; $("deep").textContent = deep ? "🧠 زیرەک" : "⚡ خێرا"; };
 $("q").onkeydown = e => { if (e.key === "Enter") send(); };
+let coding = false;
+$("code").onclick = () => { coding = !coding; $("code").className = coding ? "on" : ""; };
+$("att").onclick = () => $("file").click();
+$("file").onchange = () => $("att").className = $("file").files[0] ? "on" : "";
+function offline(t) {
+  $("q").value = "";
+  add(t, "u");
+  let a = "بێ خەتم: تەنها کاتژمێر، بەروار، حیساب و 🎨 ئیدیتی وێنە دەکەم.";
+  if (/کات|time/i.test(t)) a = new Date().toLocaleTimeString();
+  else if (/بەروار|date/i.test(t)) a = new Date().toLocaleDateString();
+  else if (/^[\d\s+\-*\/().]+$/.test(t)) { try { a = String(Function("return (" + t + ")")()); } catch (e) {} }
+  else if (/سڵاو|hi|hello/i.test(t)) a = "سڵاو! لێرەم، بەڵام بێ خەتم.";
+  add(a);
+}
+$("fx").onclick = () => {
+  const file = $("file").files[0];
+  if (!file || !file.type.startsWith("image/")) return add("سەرەتا بە 📎 وێنەیەک هەڵبژێرە.");
+  const n = prompt("1 ڕەش و سپی، 2 کۆن، 3 ڕووناک، 4 سینەمایی", "4");
+  const f = {1: "grayscale(1)", 2: "sepia(.8)", 3: "brightness(1.3)", 4: "contrast(1.25) saturate(1.3) brightness(.95)"}[n];
+  if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement("canvas");
+    c.width = img.width; c.height = img.height;
+    const x = c.getContext("2d");
+    x.filter = f; x.drawImage(img, 0, 0);
+    const out = new Image(), a = document.createElement("a");
+    out.src = a.href = c.toDataURL("image/jpeg", .92);
+    out.className = "out"; a.download = "edit.jpg"; a.textContent = "⬇️ دابەزاندن";
+    chats[who].box.append(out, a);
+  };
+  img.src = URL.createObjectURL(file);
+};
+if (navigator.serviceWorker) navigator.serviceWorker.register("sw.js");
+let web = false;
+$("web").onclick = () => { web = !web; $("web").className = web ? "on" : ""; };
+const menu = $("menu");
+const show = v => { menu.hidden = !v; menu.style.display = v ? "grid" : "none"; };
+$("more").onclick = () => show(menu.hidden);
+function ask(question, make) { const v = prompt(question); if (v) { $("q").value = make(v); send(); } }
+function item(label, fn) { const b = document.createElement("button"); b.textContent = label; b.onclick = () => { show(false); if (!busy) fn(); }; menu.append(b); }
+item("📖 چیرۆکی هەڵبژاردن", () => ask("چیرۆک دەربارەی چی؟", v => "چیرۆکێکی کارلێککەر دەربارەی " + v + " دەست پێ بکە. بەشێکی کورت بنووسە، سێ هەڵبژاردە بدە و چاوەڕێی من بکە."));
+item("🎬 سیناریۆی ڤیدیۆ", () => ask("ڤیدیۆکە دەربارەی چییە؟", v => "سیناریۆیەکی ڤیدیۆی کورت دیمەن بە دیمەن دەربارەی " + v + " بنووسە."));
+item("🎵 بیرۆکەی TikTok", () => ask("بابەتەکەت چییە؟", v => "پێنج بیرۆکەی سەلامەتی TikTok دەربارەی " + v + " بدە."));
+item("🌍 وەرگێڕان", () => ask("دەقەکە:", v => "ئەمە وەرگێڕە (کوردی بۆ ئینگلیزی، یان زمانی تر بۆ کوردی): " + v));
+item("🎮 گەلەری یاری", () => {
+  const g = get("games", []);
+  if (!g.length) return add("هێشتا هیچ یارییەک نییە.");
+  const n = prompt(g.map((x, i) => (i + 1) + ". " + x.name).join("\n"));
+  const x = g[n - 1];
+  if (!x) return;
+  const f = document.createElement("iframe");
+  f.sandbox = "allow-scripts"; f.srcdoc = x.html;
+  chats[who].box.append(f); f.scrollIntoView();
+});
+item("📝 تێبینی", () => {
+  const notes = get("notes", []);
+  const v = prompt(notes.join("\n") + "\n\nتێبینیی تازە بنووسە (clear = سڕینەوە):");
+  if (v === null) return;
+  const next = v === "clear" ? [] : v ? notes.concat("• " + v) : notes;
+  put("notes", next);
+  add(next.join("\n") || "هیچ تێبینییەک نییە.");
+});
+item("📍 لە کوێم؟", () => {
+  if (!navigator.geolocation) return add("شوێن بەردەست نییە.");
+  navigator.geolocation.getCurrentPosition(p => {
+    const at = p.coords.latitude.toFixed(5) + "," + p.coords.longitude.toFixed(5);
+    const a = document.createElement("a");
+    a.href = "https://maps.google.com/?q=" + at; a.target = "_blank"; a.textContent = "📍 لەسەر نەخشە بیبینە (" + at + ")";
+    chats[who].box.append(a);
+  }, () => add("نەمتوانی شوێنەکەت بزانم. GPS و ڕێگەپێدان بپشکنە."), {enableHighAccuracy: true, timeout: 15000});
+});
+item("🧬 کەسایەتیی خۆم", () => {
+  const name = prompt("ناوی کەسایەتی:");
+  const about = name && prompt("چۆن بێت؟");
+  if (!about) return;
+  put("persona", {name: name.slice(0, 10).toUpperCase(), about});
+  location.reload();
+});
+item("🗑️ سڕینەوەی چات", () => { const c = get("chats", {}); delete c[who]; put("chats", c); chats[who].history = []; chats[who].box.replaceChildren(); });
+const old = get("chats", {});
+for (const n in old) {
+  if (!chats[n]) continue;
+  chats[n].history = old[n];
+  who = n;
+  for (const m of old[n]) add(m.parts[0].text.split("```html")[0], m.role === "user" ? "u" : "");
+}
 pick("JARVIS");
 </script>
 </body>
